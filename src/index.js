@@ -110,42 +110,66 @@ function request(api, spec, allowHttp, takeRetry) {
   requireValue(response.status >= 200 && response.status <= 299, '服务拒绝请求或授权已失效');
   return response;
 }
-function post(api, path, data, session) {
-  var spec = { url: (legacyMuse ? legacyMuse.catalog.base : catalogBase) + path, method: 'POST', body: JSON.stringify(data) };
+function CatalogSyncError(message) { this.message = message; }
+
+function catalogStep(message, operation) {
+  try { return operation(); }
+  catch (ignored) { throw new CatalogSyncError(message); }
+}
+
+function catalogPost(api, path, data, session, stage) {
+  var spec = { url: (legacyMuse ? legacyMuse.catalog.base : catalogBase) + path, method: 'POST', body: JSON.stringify(data),
+    httpsOnly: true, followRedirects: false };
   if (session) spec.headers = { Cookie: 'muse-portal-connector=' + session };
-  return request(api, spec);
+  var response = catalogStep(stage + '连接失败，请检查盒子的网络和系统时间', function () {
+    return JSON.parse(api.request(JSON.stringify(spec)));
+  });
+  var status = response && response.status;
+  if (status === 401 || status === 403) throw new CatalogSyncError(stage + '未获授权，请核对曲库同步授权');
+  if (typeof status !== 'number' || status < 200 || status >= 300) {
+    var code = status >= 100 && status <= 599 && Math.floor(status) === status ? '（HTTP ' + status + '）' : '';
+    throw new CatalogSyncError(stage + '请求未成功' + code + '，请稍后重试');
+  }
+  return response;
 }
 function loginCatalog(api, device) {
-  requireValue(device, '请先导入曲库会话或授权设备配置');
   var catalog = legacyMuse ? legacyMuse.catalog : catalogDefaults;
-  var encrypted = api.rsaEncrypt(legacyMuse ? catalog.publicKey : catalogPublicKey, JSON.stringify({ device_id: device.id }));
-  var reply = post(api, 'login', { encrypted_data: encrypted, ip: device.ip, dns: '', router: '',
-    subnet_mask: catalogDefaults.subnetMask, channel: catalog.channel, mode: catalog.mode });
+  var encrypted = catalogStep('无法生成 Muse 曲库登录请求', function () {
+    return api.rsaEncrypt(legacyMuse ? catalog.publicKey : catalogPublicKey, JSON.stringify({ device_id: device.id }));
+  });
+  var reply = catalogPost(api, 'login', { encrypted_data: encrypted, ip: device.ip, dns: '', router: '',
+    subnet_mask: catalogDefaults.subnetMask, channel: catalog.channel, mode: catalog.mode }, null, 'Muse 曲库登录');
   var prefix = 'muse-portal-connector=';
   var cookies = Array.isArray(reply.setCookie) ? reply.setCookie : [];
-  var cookie = cookies.map(function (entry) { return entry.split(';')[0].trim(); })
+  var cookie = cookies.filter(function (entry) { return typeof entry === 'string'; })
+    .map(function (entry) { return entry.split(';')[0].trim(); })
     .filter(function (entry) { return entry.indexOf(prefix) === 0; })[0];
   var session = cookie && cookie.slice(prefix.length);
-  requireValue(validSession(session), '设备未获授权同步');
+  if (!validSession(session)) throw new CatalogSyncError('Muse 未返回有效的曲库登录授权，请核对同步授权');
   return session;
 }
 function syncCatalog(api, auth) {
   var builtIn = legacyMuse && legacyMuse.catalog;
   var device = auth.catalogDevice || (builtIn && { id: builtIn.deviceId, ip: builtIn.ip });
   var session = auth.catalogSession || loginCatalog(api, device);
-  var body = JSON.parse(post(api, 'sqlite/sync', { last_sync_at: 0, music_file_type: (builtIn || catalogDefaults).fileType }, session).body);
-  var entry = body.files && body.files[0];
-  requireValue(entry && typeof entry.md5 === 'string' && /^[0-9a-f]{32}$/i.test(entry.md5), '没有可同步的有效曲库');
-  var version = ['date', 'day', 'db_vc'].map(function (key) { return entry[key]; }).filter(function (value) {
-    return value != null && String(value).trim() && String(value) !== '0' && String(value) !== 'null';
-  })[0];
-  requireValue(version !== undefined && String(version).length <= 120, '服务没有提供曲库版本');
-  var hash = entry.md5.toLowerCase();
-  var address = https(entry.url);
-  var stamp = version + ':' + hash;
-  var current = JSON.parse(api.catalogInfo());
-  if (current.songs > 0 && current.stamp === stamp) return { status: 'unchanged', message: '曲库已是最新 · ' + current.songs + ' 首' };
-  var count = api.importCatalog(JSON.stringify({ url: address, md5: hash, stamp: stamp, mapping: catalogMapping }));
+  var reply = catalogPost(api, 'sqlite/sync', { last_sync_at: 0, music_file_type: (builtIn || catalogDefaults).fileType },
+    session, 'Muse 曲库版本查询');
+  var spec = catalogStep('Muse 未提供有效的曲库版本或 HTTPS 下载地址，请稍后重试', function () {
+    var body = JSON.parse(reply.body);
+    var entry = body.files && body.files[0];
+    requireValue(entry && typeof entry.md5 === 'string' && /^[0-9a-f]{32}$/i.test(entry.md5), '没有可同步的有效曲库');
+    var version = ['date', 'day', 'db_vc'].map(function (key) { return entry[key]; }).filter(function (value) {
+      return value != null && String(value).trim() && String(value) !== '0' && String(value) !== 'null';
+    })[0];
+    requireValue(version !== undefined && String(version).length <= 120, '服务没有提供曲库版本');
+    var hash = entry.md5.toLowerCase();
+    return { url: https(entry.url), md5: hash, stamp: version + ':' + hash, mapping: catalogMapping };
+  });
+  var current = catalogStep('无法读取盒子上的 Muse 曲库', function () { return JSON.parse(api.catalogInfo()); });
+  if (current.songs > 0 && current.stamp === spec.stamp) return { status: 'unchanged', message: '曲库已是最新 · ' + current.songs + ' 首' };
+  var count = catalogStep('Muse 曲库下载或导入失败，请检查盒子网络和内部存储可用空间', function () {
+    return api.importCatalog(JSON.stringify(spec));
+  });
   return { status: 'updated', message: '曲库已同步 · ' + count + ' 首' };
 }
 function operationFailed() {
@@ -154,13 +178,14 @@ function operationFailed() {
 function menuAction(input, api) {
   if (input.action !== 'sync') return { status: 'failed', message: '不支持该操作' };
   try {
-    var auth = profile(api);
+    var auth = catalogStep('无法读取 Muse 曲库授权配置，请在高级配置中核对授权', function () { return profile(api); });
     if (!auth.catalogSession && !auth.catalogDevice && !legacyMuse) {
       return { status: 'failed', message: '请先导入曲库会话或授权设备配置' };
     }
     return syncCatalog(api, auth);
-  } catch (ignored) {
-    return operationFailed();
+  } catch (error) {
+    var message = error instanceof CatalogSyncError ? error.message : 'Muse 曲库同步未完成，请稍后重试';
+    return { status: 'failed', message: message + '。原设置和曲库已保留。' };
   }
 }
 

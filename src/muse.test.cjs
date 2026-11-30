@@ -204,12 +204,40 @@ test('device login without the connector cookie never downloads or replaces an i
   values.set('profile', JSON.stringify({ catalogDevice: { id: 'user-authorized-fixture', ip: '192.0.2.1' } }));
   const result = call('menuAction', { action: 'sync' });
   assert.equal(result.status, 'failed');
+  assert.match(result.message, /未返回有效的曲库登录授权/);
   assert.match(result.message, /原设置和曲库已保留/);
   assert.ok(!JSON.stringify(result).includes('other=fixture'));
   const page = call('settings', { event: null, values: {} });
   assert.match(page.children[0].text, /曲库：42 首/);
   assert.deepEqual(requests, ['/mls-api/v1/login']);
   assert.equal(imported, false);
+});
+
+test('sync reports the failed phase without exposing the session, URL, or upstream error', () => {
+  const secret = 'fixture-private-data';
+  const valid = { files: [{ day: '20261128', md5: 'a'.repeat(32), url: 'https://catalog.example.invalid/' + secret }] };
+  const unavailable = () => { throw new Error(secret); };
+  const response = (status, body) => () => JSON.stringify({ status, body: JSON.stringify(body) });
+  const cases = [
+    { request: unavailable, expected: /版本查询连接失败/ },
+    { request: response(403, secret), expected: /版本查询未获授权/ },
+    { request: response(503, secret), expected: /HTTP 503/ },
+    { request: response(200, { files: [] }), expected: /未提供有效的曲库版本/ },
+    { request: response(200, valid), expected: /曲库下载或导入失败/, reachesImport: true }
+  ];
+  for (const { request, expected, reachesImport = false } of cases) {
+    let imported = false;
+    const { call, values } = fixture({ request, importCatalog() { imported = true; unavailable(); } });
+    const profile = JSON.stringify({ catalogSession: secret });
+    values.set('profile', profile);
+    const result = call('menuAction', { action: 'sync' });
+    assert.equal(result.status, 'failed');
+    assert.match(result.message, expected);
+    assert.match(result.message, /原设置和曲库已保留/);
+    assert.ok(!result.message.includes(secret));
+    assert.equal(imported, reachesImport);
+    assert.equal(values.get('profile'), profile);
+  }
 });
 
 test('packaged identity is used only on demand and manual catalog credentials take priority', () => {
