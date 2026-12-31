@@ -1,14 +1,21 @@
 {
   "name": "wusing-muse",
   "private": true,
-  "engines": { "node": ">=18" },
-  "dependencies": { "@wusing-ktv/song-source-sdk": "file:wusing-ktv-song-source-sdk-9.0.0.tgz" },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "@wusing-ktv/song-source-sdk": "file:wusing-ktv-song-source-sdk-13.0.0.tgz"
+  },
   "scripts": {
     "build": "node src/build.cjs",
     "build:fixture": "node src/build.cjs --fixture",
     "build:release": "node src/build.cjs --require-primary",
     "import-legacy-constants": "node src/import-legacy-constants.cjs",
     "test": "node --test src/muse.test.cjs",
-    "verify": "ktv-song-source verify"
+    "verify": "ktv-song-source verify",
+    "market:validate": "node node_modules/@wusing-ktv/song-source-sdk/market.cjs validate",
+    "market:publish": "node node_modules/@wusing-ktv/song-source-sdk/market.cjs publish",
+    "market:metadata": "node node_modules/@wusing-ktv/song-source-sdk/market.cjs metadata"
   }
 }

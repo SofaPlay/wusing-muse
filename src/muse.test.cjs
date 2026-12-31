@@ -46,7 +46,7 @@ test('empty installation opens settings and sync does not contact an unconfigure
 
 test('development builds retain the last published version without reserving a new release', () => {
   const first = developmentVersion(__dirname, { WUSING_LAST_RELEASE_TAG: 'none', GITHUB_SHA: 'abcdef1' });
-  assert.deepEqual(first, { versionCode: 1, buildCommit: 'abcdef1' });
+  assert.deepEqual(first, { versionName: '1.0.0', versionCode: 10000, buildCommit: 'abcdef1' });
   const earlier = developmentVersion(__dirname, { WUSING_LAST_RELEASE_TAG: 'v1.0.0', GITHUB_SHA: 'abcdef2' });
   const later = developmentVersion(__dirname, { WUSING_LAST_RELEASE_TAG: 'v1.0.0', GITHUB_SHA: 'abcdef3' });
   assert.equal(earlier.versionCode, 10000);
@@ -58,7 +58,7 @@ test('development builds retain the last published version without reserving a n
 
 test('the release job publishes an approved signed Muse draft without requiring a private repository', () => {
   const signer = generateKeyPair();
-  const config = { ...require('../release.json'), fingerprint: signer.fingerprint };
+  const config = { ...require('@wusing-ktv/song-source-sdk/market.cjs').config(require('node:path').join(__dirname, '..')), fingerprint: signer.fingerprint };
   const env = { GITHUB_REPOSITORY: 'test/muse', GITHUB_REF_TYPE: 'tag', GITHUB_REF_NAME: 'v1.0.0', PLUGIN_DISTRIBUTION_APPROVED: 'true' };
   const bytes = createPackage({ 'manifest.json': JSON.stringify({ ...require('./manifest.json'), ...releaseVersion(env.GITHUB_REF_NAME) }),
     'index.js': 'function search() {}' }, signer.pem);
@@ -565,7 +565,7 @@ test('HTTP direct primary serves both requests without relaxing media or user au
 });
 
 test('the configured release primary is packaged as the original protocol address', () => {
-  const { protocolPrimary } = require('../release.json');
+  const { protocolPrimary } = require('./build-config.json');
   const context = vm.createContext();
   vm.runInContext(bundleScript(script, directSource, null, protocolPrimary), context);
   assert.equal(context.protocolPrimary, new URL(protocolPrimary).href.replace(/\/+$/, ''));

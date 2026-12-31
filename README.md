@@ -75,7 +75,7 @@ npm.cmd run verify -- dist\org.wusing.muse.ktvsp <公钥SHA256指纹>
 ```
 
 ### 正式签名与本地更新服务
-- **正式包内置值**：主入口固定为 `release.json` 中的 `http://zk.ktv1.top:6677`。登录版本（`media.ver`、`media.vn`）、设备标识、服务请求签名参数和媒体常量固定在 `src/legacy-constants.cjs`，打包时写入包内的 `index.js`。自动构建直接使用本仓库源码，不需要常量 JSON 或环境变量；测试包不读取该模块。
+- **正式包内置值**：主入口固定为 `src/build-config.json` 中的 `http://zk.ktv1.top:6677`。登录版本（`media.ver`、`media.vn`）、设备标识、服务请求签名参数和媒体常量固定在 `src/legacy-constants.cjs`，打包时写入包内的 `index.js`。自动构建直接使用本仓库源码，不需要常量 JSON 或环境变量；测试包不读取该模块。
 - **本地正式签名**：使用 MUSE 自己的发布私钥，放在本仓库根目录中已被 Git 忽略的 `plugin-signing-key.pem`，无需把私钥上传至 GitHub：
   ```powershell
   npm.cmd run build:release -- .\plugin-signing-key.pem dist\release-v1.0.0 v1.0.0
@@ -88,7 +88,7 @@ npm.cmd run verify -- dist\org.wusing.muse.ktvsp <公钥SHA256指纹>
 
 - **测试预发布**：推送 `v1.0.0-test.1` 即可发布 `muse-fixture.ktvsp`，无需配置私钥或 Secrets。工作流使用临时测试签名，不读取真实媒体入口和常量，包不支持真实点播。它是独立的 GitHub Pre-release，不占用 `v1.0.0`，也不会被设为 Latest。
 
-- **GitHub 自动签名发布**：只需给 MUSE 仓库配置 `PLUGIN_SIGNING_KEY`（MUSE 自己的 `plugin-signing-key.pem` 原文，指纹须匹配 `release.json`）。Repository secret 或 `plugin-release` 的 Environment secret 都可以。推送 `v1.0.0` 后，工作流会从本仓库源码打包、签名，创建草稿，核验签名和版本后发布。不需要常量 Secret。
+- **GitHub 自动签名发布**：只需给 MUSE 仓库配置 `PLUGIN_SIGNING_KEY`（MUSE 自己的 `plugin-signing-key.pem` 原文，指纹须匹配 `market.json`）。Repository secret 或 `plugin-release` 的 Environment secret 都可以。推送 `v1.0.0` 后，工作流会从本仓库源码打包、签名，创建草稿，核验签名和版本后发布。不需要常量 Secret。
 - **本地签名后自动发布**：不上传私钥，改为设置变量 `PLUGIN_DISTRIBUTION_APPROVED=true`，并将本机签好的 `muse.ktvsp` 上传至同名 Release 草稿。若标签已推送，上传后重跑该标签的工作流。工作流不会覆盖已有草稿的附件。
 
 发布者 PEM 私钥不要提交到仓库。MUSE 的原地更新要求新旧包使用同一发布者签名。首个正式版本为 `v1.0.0`，以后使用递增的 `vMAJOR.MINOR.PATCH` 标签。
@@ -107,6 +107,12 @@ wusing-muse/
 │   ├── import-legacy-constants.cjs # 常量迁移辅助脚本
 │   ├── serve-qa.cjs                # 本地插件更新调试 HTTP 服务
 │   └── muse.test.cjs               # 插件单元测试
-├── release.json                    # 插件 ID、发布者指纹、主入口与发布附件名
+├── market.json                    # 市场资料、发布者指纹与附件映射
 └── package.json                    # 依赖与构建脚本定义
 ```
+
+## 插件市场发布
+
+在仓库根目录维护 `market.json` 和 `market/`。用 Node.js 24 执行 `npm ci`、`npm run market:validate`。配置 GitHub Variable `WUSING_SERVER_URL`、Secret `WUSING_SERVER_TOKEN` 和签包 Secret `PLUGIN_SIGNING_KEY`。正式标签 `vX.Y.Z` 与公开测试标签 `vX.Y.Z-beta.N` 发布后，工作流向市场上传同一批签名附件。
+
+在 Actions 中选择 `publish` 并填入已有标签可补发，选择 `metadata` 可仅更新资料。命令行使用 `npm run market:publish -- --version X.Y.Z --dir <安装包目录>`。

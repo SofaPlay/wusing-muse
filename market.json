@@ -1,0 +1,18 @@
+{
+  "$schema": "./node_modules/@wusing-ktv/song-source-sdk/market.schema.json",
+  "schemaVersion": 1,
+  "slug": "muse",
+  "type": "song-source",
+  "summary": "同步 Muse 曲库，在电视上检索歌曲与歌手。",
+  "author": "WuSing",
+  "tags": [
+    "在线歌源"
+  ],
+  "platforms": [
+    "tv",
+    "server"
+  ],
+  "release": {
+    "fingerprint": "72d63f543a06e53cbe99be7eb051a823fd9aa1d6374ead821da2b008350b990a"
+  }
+}

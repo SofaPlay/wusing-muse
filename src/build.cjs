@@ -2,8 +2,9 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { createPackage, verifyPackage, developmentVersion, releaseVersion } = require('@wusing-ktv/song-source-sdk');
-const release = require('../release.json');
+const { createPackage, verifyPackage, developmentVersion } = require('@wusing-ktv/song-source-sdk');
+const { config, taggedVersion } = require('@wusing-ktv/song-source-sdk/market.cjs');
+const release = config(path.join(__dirname, '..'));
 
 function primaryAddress(value, allowHttp = false) {
   if (value == null) return null;
@@ -43,9 +44,9 @@ function run() {
   if (!key || !output || extra.length || (!formal && tag !== undefined)) {
     throw new Error('Usage: build <QA.pem> <output.ktvsp> | build:release <publisher.pem> <directory> <vX.Y.Z>');
   }
-  const protocolPrimary = formal ? release.protocolPrimary : null;
-  if (formal && !protocolPrimary) throw new Error('Missing protocolPrimary in release.json');
-  const version = formal ? releaseVersion(tag) : developmentVersion(path.join(__dirname, '..'));
+  const protocolPrimary = formal ? require('./build-config.json').protocolPrimary : null;
+  if (formal && !protocolPrimary) throw new Error('Missing protocolPrimary in src/build-config.json');
+  const version = formal ? taggedVersion(tag) : developmentVersion(path.join(__dirname, '..'));
   build(fs.readFileSync(key), formal ? path.join(output, 'muse.ktvsp') : output, version, null, protocolPrimary,
     formal ? require('./legacy-constants.cjs') : null, formal ? release.fingerprint : undefined);
 }

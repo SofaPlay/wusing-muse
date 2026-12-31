@@ -1,5 +1,17 @@
 name: Test, package and release Muse
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: 市场操作
+        type: choice
+        options: [validate, publish, metadata]
+        default: validate
+      version:
+        description: 补发已有 Release 的标签，例如 v1.0.0
+        type: string
 permissions:
   contents: read
 jobs:
@@ -11,7 +23,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24'
       - run: npm ci --ignore-scripts && npm test
       - name: Build a fixture without production constants or publisher keys
         env:
@@ -56,7 +68,7 @@ jobs:
             --title "Muse $GITHUB_REF_NAME" --notes '仅供测试：不含真实媒体入口或常量，不支持真实点播。'
   publish:
     needs: check
-    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-') && github.event_name != 'pull_request' && !github.event.deleted
+    if: github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-test.') && !github.event.deleted
     runs-on: ubuntu-latest
     environment: plugin-release
     concurrency: publish-muse
@@ -71,8 +83,9 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24'
       - run: npm ci --ignore-scripts
+      - run: npm run market:validate
       - name: Check release policy and existing draft
         id: release
         env:
@@ -103,29 +116,48 @@ jobs:
           printf '%s\n' "$PLUGIN_SIGNING_KEY" > "$key"
           unset PLUGIN_SIGNING_KEY
           npm run build:release -- "$key" "$RUNNER_TEMP/muse-release" "$GITHUB_REF_NAME"
-      - name: Create the release draft
+      - name: Stage complete signed release
         if: steps.release.outputs.build == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP/muse-release/muse.ktvsp" --verify-tag --draft --generate-notes
+          flags=()
+          if [[ "$GITHUB_REF_NAME" == *-beta.* ]]; then flags+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP/muse-release"/*.ktvsp --verify-tag --draft --generate-notes "${flags[@]}"
           for attempt in {1..10}; do
-            draft_count=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq --arg tag "$GITHUB_REF_NAME" '[.[][] | select(.tag_name == $tag and .draft and (.prerelease | not))] | length')
-            if [[ "$draft_count" == 1 ]]; then
-              exit 0
-            fi
-            if [[ "$draft_count" != 0 ]]; then
-              echo "Multiple release drafts found for $GITHUB_REF_NAME." >&2
-              exit 1
-            fi
-            if (( attempt < 10 )); then
-              sleep 3
-            fi
+            if gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -e --arg tag "$GITHUB_REF_NAME" 'any(.[][]; .tag_name == $tag and .draft)'; then break; fi
+            sleep 3
           done
-          echo "Release draft for $GITHUB_REF_NAME did not appear in the Releases API. Re-run this job after the draft is visible." >&2
-          exit 1
       - name: Verify the signed draft and publish
         env:
           GH_TOKEN: ${{ github.token }}
           PLUGIN_DISTRIBUTION_APPROVED: ${{ secrets.PLUGIN_SIGNING_KEY != '' && 'true' || vars.PLUGIN_DISTRIBUTION_APPROVED }}
         run: node node_modules/@wusing-ktv/song-source-sdk/release.cjs publish
+  market:
+    needs: [check, publish]
+    if: always() && !cancelled() && needs.check.result == 'success' && (needs.publish.result == 'success' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    environment: plugin-release
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts
+      - name: Verify and deliver the original Release files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WUSING_SERVER_URL: ${{ vars.WUSING_SERVER_URL }}
+          WUSING_SERVER_TOKEN: ${{ secrets.WUSING_SERVER_TOKEN }}
+          MARKET_TAG: ${{ inputs.version || github.ref_name }}
+          OPERATION: ${{ inputs.operation || 'publish' }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            npm run market:publish -- --optional
+          else
+            npm run "market:$OPERATION"
+          fi
